@@ -1,0 +1,195 @@
+---
+# ─────────────────────────────────────
+# Install Consul binary on ALL nodes
+# ─────────────────────────────────────
+- name: Install Consul on all nodes
+  hosts: all
+  become: true
+
+  vars:
+    consul_version: "1.17.0"
+
+  tasks:
+
+    - name: Install unzip
+      apt:
+        name: unzip
+        state: present
+        update_cache: yes
+
+    - name: Download Consul binary
+      get_url:
+        url: "https://releases.hashicorp.com/consul/{{ consul_version }}/consul_{{ consul_version }}_linux_amd64.zip"
+        dest: /tmp/consul.zip
+
+    - name: Unzip Consul
+      unarchive:
+        src: /tmp/consul.zip
+        dest: /usr/local/bin/
+        remote_src: yes
+        mode: '0755'
+
+    - name: Create Consul directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - /opt/consul
+        - /etc/consul.d
+
+    - name: Disable systemd-resolved
+      systemd:
+        name: systemd-resolved
+        state: stopped
+        enabled: no
+      ignore_errors: yes
+
+    - name: Remove old resolv.conf
+      file:
+        path: /etc/resolv.conf
+        state: absent
+
+    - name: Create new resolv.conf
+      copy:
+        dest: /etc/resolv.conf
+        content: "nameserver 8.8.8.8\n"
+
+    - name: Add hostname to /etc/hosts
+      lineinfile:
+        path: /etc/hosts
+        line: "127.0.0.1 {{ ansible_hostname }}"
+        state: present
+
+    - name: Create Consul systemd service
+      copy:
+        dest: /etc/systemd/system/consul.service
+        content: |
+          [Unit]
+          Description=Consul Service Discovery Agent
+          After=network.target
+
+          [Service]
+          Type=simple
+          User=root
+          ExecStart=/usr/local/bin/consul agent -config-dir=/etc/consul.d/
+          ExecReload=/bin/kill -HUP $MAINPID
+          KillSignal=SIGINT
+          Restart=on-failure
+          LimitNOFILE=65536
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Reload systemd
+      systemd:
+        daemon_reload: yes
+
+# ─────────────────────────────────────
+# Configure Consul SERVER on Node A
+# ─────────────────────────────────────
+- name: Configure Consul Server on Node A
+  hosts: managers
+  become: true
+
+  vars:
+    node_a_private_ip: "172.31.1.5"
+
+  tasks:
+
+    - name: Write Consul server config
+      copy:
+        dest: /etc/consul.d/server.hcl
+        content: |
+          datacenter = "dc1"
+          data_dir   = "/opt/consul"
+          log_level  = "INFO"
+
+          server           = true
+          bootstrap_expect = 1
+
+          bind_addr      = "{{ node_a_private_ip }}"
+          advertise_addr = "{{ node_a_private_ip }}"
+          client_addr    = "0.0.0.0"
+
+          ui_config {
+            enabled = true
+          }
+
+          recursors = ["8.8.8.8"]
+
+          ports {
+            dns = 53
+          }
+
+    - name: Start and enable Consul server
+      systemd:
+        name: consul
+        state: restarted
+        enabled: yes
+
+    - name: Wait for Consul to start
+      wait_for:
+        port: 8500
+        delay: 5
+        timeout: 30
+
+# ─────────────────────────────────────
+# Configure Consul AGENT on Node B
+# ─────────────────────────────────────
+- name: Configure Consul Agent on Node B
+  hosts: workers
+  become: true
+
+  vars:
+    node_a_private_ip: "172.31.1.5"
+    node_b_private_ip: "172.31.0.163"
+
+  tasks:
+
+    - name: Write Consul agent config
+      copy:
+        dest: /etc/consul.d/agent.hcl
+        content: |
+          datacenter = "dc1"
+          data_dir   = "/opt/consul"
+          log_level  = "INFO"
+
+          server = false
+
+          bind_addr      = "{{ node_b_private_ip }}"
+          advertise_addr = "{{ node_b_private_ip }}"
+          client_addr    = "0.0.0.0"
+
+          retry_join = ["{{ node_a_private_ip }}"]
+
+          recursors = ["8.8.8.8"]
+
+          ports {
+            dns = 53
+          }
+
+    - name: Update Docker daemon to use Consul DNS
+      copy:
+        dest: /etc/docker/daemon.json
+        content: |
+          {
+            "hosts": ["unix:///var/run/docker.sock", "tcp://0.0.0.0:2376"],
+            "tlsverify": true,
+            "tlscacert": "/etc/docker/certs/ca.pem",
+            "tlscert": "/etc/docker/certs/server-cert.pem",
+            "tlskey": "/etc/docker/certs/server-key.pem",
+            "dns": ["{{ node_b_private_ip }}", "8.8.8.8"],
+            "dns-search": ["service.consul"]
+          }
+
+    - name: Start and enable Consul agent
+      systemd:
+        name: consul
+        state: restarted
+        enabled: yes
+
+    - name: Restart Docker on Node B
+      systemd:
+        name: docker
+        state: restarted

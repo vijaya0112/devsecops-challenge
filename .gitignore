@@ -1,0 +1,17 @@
+# Private keys — never push these
+certs/ca-key.pem
+certs/server-key.pem
+certs/key.pem
+certs/*.csr
+certs/*.cnf
+certs/*.srl
+
+# Terraform sensitive files
+terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.backup
+terraform/*.tfvars
+terraform/docker-key.pem
+
+# Ansible generated files
+ansible/inventory.ini

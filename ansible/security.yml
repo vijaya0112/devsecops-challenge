@@ -1,0 +1,47 @@
+---
+- name: Security hardening on all nodes
+  hosts: all
+  become: true
+
+  tasks:
+
+    - name: Set UFW default deny incoming
+      ufw:
+        default: deny
+        direction: incoming
+
+    - name: Set UFW default allow outgoing
+      ufw:
+        default: allow
+        direction: outgoing
+
+    - name: Allow required ports
+      ufw:
+        rule: allow
+        port: '{{ item.port }}'
+        proto: '{{ item.proto }}'
+      loop:
+        - { port: '22',   proto: 'tcp' }
+        - { port: '2376', proto: 'tcp' }
+        - { port: '2377', proto: 'tcp' }
+        - { port: '7946', proto: 'tcp' }
+        - { port: '7946', proto: 'udp' }
+        - { port: '4789', proto: 'udp' }
+        - { port: '8300', proto: 'tcp' }
+        - { port: '8301', proto: 'tcp' }
+        - { port: '8301', proto: 'udp' }
+        - { port: '8500', proto: 'tcp' }
+        - { port: '8600', proto: 'tcp' }
+        - { port: '8600', proto: 'udp' }
+        - { port: '80',   proto: 'tcp' }
+        - { port: '53',   proto: 'tcp' }
+        - { port: '53',   proto: 'udp' }
+
+    - name: Allow docker bridge network
+      ufw:
+        rule: allow
+        src: '172.18.0.0/16'
+
+    - name: Enable UFW
+      ufw:
+        state: enabled

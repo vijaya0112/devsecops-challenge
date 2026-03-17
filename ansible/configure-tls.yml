@@ -1,0 +1,64 @@
+---
+- name: Configure Docker daemon with TLS
+  hosts: all
+  become: true
+
+  tasks:
+
+    - name: Create Docker certs directory
+      file:
+        path: /etc/docker/certs
+        state: directory
+        mode: '0700'
+
+    - name: Copy CA certificate
+      copy:
+        src: ../certs/ca.pem
+        dest: /etc/docker/certs/ca.pem
+        mode: '0444'
+
+    - name: Copy server certificate
+      copy:
+        src: ../certs/server-cert.pem
+        dest: /etc/docker/certs/server-cert.pem
+        mode: '0444'
+
+    - name: Copy server key
+      copy:
+        src: ../certs/server-key.pem
+        dest: /etc/docker/certs/server-key.pem
+        mode: '0400'
+
+    - name: Configure Docker daemon
+      copy:
+        dest: /etc/docker/daemon.json
+        content: |
+          {
+            "hosts": ["unix:///var/run/docker.sock", "tcp://0.0.0.0:2376"],
+            "tlsverify": true,
+            "tlscacert": "/etc/docker/certs/ca.pem",
+            "tlscert": "/etc/docker/certs/server-cert.pem",
+            "tlskey": "/etc/docker/certs/server-key.pem"
+          }
+
+    - name: Create systemd override directory
+      file:
+        path: /etc/systemd/system/docker.service.d
+        state: directory
+
+    - name: Write systemd override
+      copy:
+        dest: /etc/systemd/system/docker.service.d/override.conf
+        content: |
+          [Service]
+          ExecStart=
+          ExecStart=/usr/bin/dockerd
+
+    - name: Reload systemd
+      systemd:
+        daemon_reload: yes
+
+    - name: Restart Docker
+      systemd:
+        name: docker
+        state: restarted

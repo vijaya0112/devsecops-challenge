@@ -1,0 +1,130 @@
+---
+- name: Generate TLS Certificates
+  hosts: localhost
+  connection: local
+
+  vars:
+    certs_dir: "{{ playbook_dir }}/../certs"
+    node_a_dns: "ec2-52-3-236-147.compute-1.amazonaws.com"
+    node_b_dns: "ec2-100-54-42-252.compute-1.amazonaws.com"
+    node_a_ip: "172.31.1.5"
+    ca_passphrase: "devsecopschallenge"
+
+  tasks:
+
+    - name: Create certs directory
+      file:
+        path: "{{ certs_dir }}"
+        state: directory
+        mode: '0700'
+
+    - name: Generate CA private key
+      community.crypto.openssl_privatekey:
+        path: "{{ certs_dir }}/ca-key.pem"
+        size: 4096
+        passphrase: "{{ ca_passphrase }}"
+        cipher: auto
+        mode: '0400'
+
+    - name: Generate CA CSR
+      community.crypto.openssl_csr:
+        path: "{{ certs_dir }}/ca.csr"
+        privatekey_path: "{{ certs_dir }}/ca-key.pem"
+        privatekey_passphrase: "{{ ca_passphrase }}"
+        common_name: "DockerCA"
+        country_name: "IN"
+        state_or_province_name: "Karnataka"
+        locality_name: "Bangalore"
+        organization_name: "DevSecOps"
+        basic_constraints:
+          - "CA:TRUE"
+        basic_constraints_critical: true
+
+    - name: Generate CA certificate
+      community.crypto.x509_certificate:
+        path: "{{ certs_dir }}/ca.pem"
+        privatekey_path: "{{ certs_dir }}/ca-key.pem"
+        privatekey_passphrase: "{{ ca_passphrase }}"
+        csr_path: "{{ certs_dir }}/ca.csr"
+        provider: selfsigned
+        selfsigned_not_after: "+365d"
+        mode: '0444'
+
+    - name: Generate server private key
+      community.crypto.openssl_privatekey:
+        path: "{{ certs_dir }}/server-key.pem"
+        size: 4096
+        mode: '0400'
+
+    - name: Generate server CSR
+      community.crypto.openssl_csr:
+        path: "{{ certs_dir }}/server.csr"
+        privatekey_path: "{{ certs_dir }}/server-key.pem"
+        common_name: "{{ node_a_dns }}"
+        subject_alt_name:
+          - "DNS:{{ node_a_dns }}"
+          - "DNS:{{ node_b_dns }}"
+          - "IP:127.0.0.1"
+          - "IP:{{ node_a_ip }}"
+        extended_key_usage:
+          - serverAuth
+
+    - name: Generate server certificate
+      community.crypto.x509_certificate:
+        path: "{{ certs_dir }}/server-cert.pem"
+        privatekey_path: "{{ certs_dir }}/server-key.pem"
+        csr_path: "{{ certs_dir }}/server.csr"
+        ownca_path: "{{ certs_dir }}/ca.pem"
+        ownca_privatekey_path: "{{ certs_dir }}/ca-key.pem"
+        ownca_privatekey_passphrase: "{{ ca_passphrase }}"
+        provider: ownca
+        ownca_not_after: "+365d"
+        mode: '0444'
+
+    - name: Generate client private key
+      community.crypto.openssl_privatekey:
+        path: "{{ certs_dir }}/key.pem"
+        size: 4096
+        mode: '0400'
+
+    - name: Generate client CSR
+      community.crypto.openssl_csr:
+        path: "{{ certs_dir }}/client.csr"
+        privatekey_path: "{{ certs_dir }}/key.pem"
+        common_name: "client"
+        extended_key_usage:
+          - clientAuth
+
+    - name: Generate client certificate
+      community.crypto.x509_certificate:
+        path: "{{ certs_dir }}/cert.pem"
+        privatekey_path: "{{ certs_dir }}/key.pem"
+        csr_path: "{{ certs_dir }}/client.csr"
+        ownca_path: "{{ certs_dir }}/ca.pem"
+        ownca_privatekey_path: "{{ certs_dir }}/ca-key.pem"
+        ownca_privatekey_passphrase: "{{ ca_passphrase }}"
+        provider: ownca
+        ownca_not_after: "+365d"
+        mode: '0444'
+
+    - name: Set private key permissions
+      file:
+        path: "{{ item }}"
+        mode: '0400'
+      loop:
+        - "{{ certs_dir }}/ca-key.pem"
+        - "{{ certs_dir }}/server-key.pem"
+        - "{{ certs_dir }}/key.pem"
+
+    - name: Set certificate permissions
+      file:
+        path: "{{ item }}"
+        mode: '0444'
+      loop:
+        - "{{ certs_dir }}/ca.pem"
+        - "{{ certs_dir }}/server-cert.pem"
+        - "{{ certs_dir }}/cert.pem"
+
+    - name: Print success
+      debug:
+        msg: "All certificates generated successfully in {{ certs_dir }}"
